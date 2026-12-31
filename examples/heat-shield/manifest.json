@@ -1,7 +1,7 @@
 {
   "id": "heat-shield",
   "name": "Volets fraîcheur",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Ferme les volets une fois par jour, quand il fait déjà chaud et que la météo annonce 28 °C ou plus. Ne les rouvre pas. Météo : Open-Meteo.com.",
   "permissions": {
     "read": ["cover_position"],
