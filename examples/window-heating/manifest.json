@@ -1,0 +1,10 @@
+{
+  "id": "window-heating",
+  "name": "Fenêtres et chauffage",
+  "version": "0.1.0",
+  "description": "Baisse le chauffage d'une pièce quand sa fenêtre reste ouverte plus d'une minute, puis remet la température d'avant.",
+  "permissions": {
+    "read": ["contact", "target_temperature"],
+    "control": ["target_temperature"]
+  }
+}

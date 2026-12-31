@@ -1,0 +1,18 @@
+[package]
+name = "window-heating"
+description = "Baisse le chauffage d'une pièce quand sa fenêtre est ouverte"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+genkano-kit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

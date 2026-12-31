@@ -1,0 +1,162 @@
+# Écrire une extension de Genkano
+
+Une extension ajoute une fonction à [Genkano](https://github.com/Genkano/genkano) : un crate Rust, compilé en WebAssembly. Elle voit la maison à travers `genkano-kit`, et seulement ce que la personne a accepté.
+
+Ce dépôt contient un modèle à copier et deux exemples. La bibliothèque `genkano-kit` reste avec l'application, pour que les deux changent ensemble : `Cargo.toml` la prend dans une version publiée de Genkano.
+
+## Commencer
+
+1. Copier le dossier `template` dans un nouveau dépôt.
+2. Changer le nom du crate dans `Cargo.toml`, la fiche `manifest.json`, puis le programme `src/lib.rs`.
+3. Compiler :
+
+   ```sh
+   rustup target add wasm32-wasip2
+   cargo build --release --target wasm32-wasip2
+   ```
+
+4. Installer le programme de `target/wasm32-wasip2/release` depuis l'écran « Extensions » de Genkano. La maison simulée suffit pour essayer.
+
+Garder `Cargo.lock` dans le dépôt : le magasin compile avec les mêmes versions.
+
+## Les exemples
+
+| Dossier | Ce qu'elle fait |
+| --- | --- |
+| `examples/window-heating` | Baisse le chauffage d'une pièce à 7 °C quand sa fenêtre reste ouverte plus d'une minute, puis remet la température d'avant. La fenêtre et le radiateur doivent être placés dans la même pièce du plan. |
+| `examples/heat-shield` | Ferme les volets à 10 % une fois par jour, quand il fait déjà 24 °C et que la météo annonce 28 °C ou plus. Elle ne les rouvre pas. L'endroit de la maison doit être réglé. |
+
+Les extensions livrées avec Genkano sont des exemples plus complets : `zigbee`, `matter` et `esphome` apportent des appareils, `energy` et `history` montrent un écran, `automation` exécute les automatisations. Elles sont dans [le dépôt de l'application](https://github.com/Genkano/genkano/tree/main/extensions).
+
+Une personne garde le dernier mot : un chauffage réglé à la main ou un volet rouvert n'est pas changé de nouveau.
+
+La météo vient d'[Open-Meteo](https://open-meteo.com), gratuit pour un usage non commercial, sous licence CC BY 4.0. Il reçoit l'adresse Internet de la maison et son endroit, à une dizaine de kilomètres près.
+
+## La fiche
+
+`manifest.json` est montrée à la personne avant qu'elle accepte.
+
+```json
+{
+  "id": "night-light",
+  "name": "Veilleuse",
+  "version": "0.1.0",
+  "description": "Allume les lampes quand quelqu'un passe.",
+  "permissions": {
+    "read": ["occupancy"],
+    "control": ["power"]
+  }
+}
+```
+
+| Permission | Effet |
+| --- | --- |
+| `read` | Les valeurs que l'extension peut lire et suivre |
+| `control` | Les réglages qu'elle peut changer |
+| `network` | Les serveurs qu'elle peut joindre, comme `https://api.example.com` |
+| `history` | Avec `true`, le passé des valeurs de `read`, sur deux ans. Seules la température, l'humidité et la consommation sont gardées |
+| `place` | L'endroit de la maison, arrondi à 0,1 degré |
+| `mqtt` | Les sujets du courtier MQTT qu'elle peut suivre et écrire, comme `zigbee2mqtt/#`, 10 au plus |
+| `matter` | Avec `true`, elle peut parler au serveur Matter de la maison, donc à tous ses appareils |
+| `esphome` | Avec `true`, elle peut parler aux appareils ESPHome ajoutés par un administrateur |
+| `provide` | Avec `true`, elle peut apporter ses propres appareils |
+| `automation` | Avec `true`, elle exécute les automatisations, donc elle voit et commande toute la maison, serrures comprises. Une seule extension en marche à la fois |
+
+## Montrer une carte
+
+```rust
+let line = cards::line("Dehors", "31 °C");
+let button = cards::Button { id: "close".into(), label: "Fermer les volets".into() };
+let title = "Fraîcheur".into();
+let card = cards::Card { id: "covers".into(), title, lines: vec![line], buttons: vec![button] };
+if let Err(refusal) = cards::show(&[card]) {
+    log::warning(&format!("Carte refusée : {refusal:?}"));
+}
+```
+
+Un appui arrive dans `Event::Tapped`, avec l'identifiant de la carte et celui du bouton. `show` remplace toutes les cartes : 6 au plus, avec 8 lignes et 3 boutons chacune. Une ligne `important` est mise en couleur. Tous les membres de la maison voient les cartes et peuvent appuyer : ne pas y écrire un secret.
+
+## Montrer un écran
+
+Un écran s'annonce dans la fiche, et apparaît dans la navigation tant que l'extension est en marche. Trois au plus :
+
+```json
+"screens": [{ "id": "energy", "title": "Énergie", "icon": "energy", "needs": "consumption" }]
+```
+
+`icon` vaut `extension`, `energy` ou `history`. Avec `needs`, l'écran se cache dans une maison où aucun appareil ne donne cette valeur.
+
+Chaque fois qu'une personne l'ouvre ou change un réglage, `Event::Visited` arrive avec l'écran, les réglages choisis, l'heure et le fuseau de la personne. Répondre dans les 10 secondes :
+
+```rust
+fn handle(&mut self, event: Event) {
+    let Event::Visited(visit) = event else { return };
+    let period = screens::chosen(&visit, "period");
+    let page = describe(period);
+    if let Err(refusal) = screens::answer(visit.id, &page) {
+        log::warning(&format!("Écran refusé : {refusal:?}"));
+    }
+}
+```
+
+L'extension décrit, Genkano dessine. Une page contient des commandes (`Segments`, `Menu`, `Steps`, `Remove`) et des sections, avec du texte, un grand chiffre, des barres, un classement ou des courbes. Genkano choisit les couleurs, les échelles et la mise en page.
+
+- Une commande change des réglages, et chaque réglage est un petit texte gardé dans l'adresse de la page. Ne rien garder dans l'extension : plusieurs personnes regardent peut-être le même écran.
+- `settings` rend ce que l'extension a choisi elle-même, comme les premières courbes. L'interface le renvoie à la demande suivante, et l'écran ne change pas tout seul.
+- `history::measures` rend les courbes d'un appareil, par tranches d'au moins 5 minutes, et `history::energy` ce que chaque appareil a consommé entre des dates.
+- `clock::local` et `clock::day_start` donnent l'heure de la personne. `day_start` accepte un jour ou un mois qui déborde : le jour 0 est la veille du premier.
+- `Language::of(&visit)` donne la langue de l'écran qui regarde, français ou anglais. Elle arrive comme un réglage nommé `language`, qui vaut `en` en anglais et manque en français : ne pas donner ce nom à un autre réglage. Une phrase s'écrit dans les deux langues au même endroit, comme `language.say("Durée", "Period")`.
+- Tous les membres de la maison voient l'écran : ne pas y montrer un secret.
+
+[`energy`](https://github.com/Genkano/genkano/tree/main/extensions/energy) et [`history`](https://github.com/Genkano/genkano/tree/main/extensions/history) sont des exemples complets.
+
+## Apporter des appareils
+
+Avec la permission `provide`, une extension relie des appareils que Genkano ne connaît pas. [`zigbee`](https://github.com/Genkano/genkano/tree/main/extensions/zigbee) est un exemple complet.
+
+- `provider::offer` donne la liste complète des appareils, 2 000 au plus. Leur identifiant ne doit jamais changer : le plan et les automatisations le gardent. Genkano ajoute devant celui de l'extension.
+- `provider::tell` annonce une valeur, un geste ou la présence d'un appareil.
+- `Event::Ordered` apporte une commande. Répondre par `provider::sent` avec la valeur attendue, ou par `provider::failed`, dans les 10 secondes. Genkano attend ensuite cette valeur, et fait échouer la commande si elle n'arrive pas ou si l'extension tombe.
+
+Avec la permission `mqtt`, l'extension parle au courtier de la maison sans en connaître le mot de passe. `Event::Broker(true)` annonce qu'il est joint : c'est le moment d'appeler `mqtt::subscribe`, à chaque fois. Les messages arrivent dans `Event::Message`.
+
+Avec la permission `matter`, elle parle au serveur Matter en JSON, sans en connaître l'adresse. `Event::Matter(true)` annonce qu'il est joint, ses messages arrivent dans `Event::MatterMessage`, et `matter::send` lui en envoie. Un message reçu fait 8 Mo au plus : lire celui d'une grande maison appareil par appareil, comme [`crates/matter`](https://github.com/Genkano/genkano/tree/main/crates/matter), pour tenir dans les 32 Mo.
+
+## Exécuter les automatisations
+
+Avec la permission `automation`, une extension remplace le moteur de Genkano, une fois `automation` arrêtée. Elle reprend les mêmes automatisations, écrites dans le même écran.
+
+- `Event::Automation` apporte des nouvelles en JSON, dans l'ordre. La première, `home`, contient toute la maison : appareils, valeurs, scènes, automatisations et ce qu'elles avaient en cours. Elle revient si l'extension a pris trop de retard.
+- `automation::tell` envoie une commande, garde ce qui est en cours, ou répond à une personne qui lit une trace ou fait un essai, dans les 10 secondes. 12 000 messages par minute, de 4 Mo au plus.
+- `automation::wake_in_ms` demande un réveil précis.
+
+[`pilot.rs`](https://github.com/Genkano/genkano/blob/main/crates/automation/src/pilot.rs) décrit tous les messages (`News` et `Wish`), et [`automation`](https://github.com/Genkano/genkano/tree/main/extensions/automation) est un exemple complet.
+
+[`extension.wit`](https://github.com/Genkano/genkano/blob/main/crates/extension/wit/extension.wit) décrit toute l'interface. Les températures sont en dixièmes de degré.
+
+## Signer
+
+Seulement pour une extension donnée hors du magasin : le magasin compile la sienne, sans cette signature.
+
+Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
+
+```sh
+cargo install --git https://github.com/Genkano/genkano --tag v0.2.0 genkano-extension --bin sign-extension
+sign-extension new-key auteur.key
+sign-extension sign auteur.key mon-extension.wasm
+```
+
+`new-key` se lance une seule fois. Garder ce fichier secret, hors du dépôt, avec une copie : sans lui, les personnes doivent retirer l'extension pour installer la suite. Publier l'empreinte affichée permet à chacun de la comparer avec celle de l'écran `/extensions/`. La signature ne dit pas qui est l'auteur, ni si l'extension est honnête.
+
+## Publier dans le magasin
+
+Le magasin compile lui-même chaque extension depuis son code public. Ses règles et la marche à suivre sont dans [le dépôt du magasin](https://github.com/Genkano/store).
+
+## Ce qu'il faut savoir
+
+- `start` a 10 secondes, chaque évènement 2 secondes. Pour attendre, `wake_in` envoie `Event::Timer` plus tard. Un nouvel appel remplace le précédent.
+- Une extension qui plante est relancée, et repart de `start`. `save` garde jusqu'à 64 Ko d'un démarrage à l'autre, `saved` les rend.
+- Elle a 32 Mo de mémoire, 60 commandes et 60 demandes réseau par minute. Elle n'a ni fichiers ni accès direct au réseau.
+- `network::fetch` rend un numéro, et la réponse arrive plus tard dans `Event::Answered`.
+- Après un redémarrage, un appareil peut mettre un moment à annoncer ses valeurs : ne rien décider sans les connaître.
+- L'interface est encore expérimentale. Une extension compilée pour une autre version est refusée et doit être compilée de nouveau.

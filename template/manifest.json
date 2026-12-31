@@ -1,0 +1,10 @@
+{
+  "id": "night-light",
+  "name": "Veilleuse",
+  "version": "0.1.0",
+  "description": "Allume les lampes quand quelqu'un passe.",
+  "permissions": {
+    "read": ["occupancy"],
+    "control": ["power"]
+  }
+}
