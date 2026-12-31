@@ -26,7 +26,7 @@ Garder `Cargo.lock` dans le dépôt : le magasin compile avec les mêmes version
 | `examples/window-heating` | Baisse le chauffage d'une pièce à 7 °C quand sa fenêtre reste ouverte plus d'une minute, puis remet la température d'avant. La fenêtre et le radiateur doivent être placés dans la même pièce du plan. |
 | `examples/heat-shield` | Ferme les volets à 10 % une fois par jour, quand il fait déjà 24 °C et que la météo annonce 28 °C ou plus. Elle ne les rouvre pas. L'endroit de la maison doit être réglé. |
 
-Les extensions livrées avec Genkano sont des exemples plus complets : `zigbee`, `matter` et `esphome` apportent des appareils, `energy` et `history` montrent un écran, `automation` exécute les automatisations. Elles sont dans [le dépôt de l'application](https://github.com/Genkano/genkano/tree/main/extensions).
+Les extensions livrées avec Genkano sont des exemples plus complets : `zigbee`, `matter` et `esphome` apportent des appareils, comme `cast` et `android-tv`, qui sont dans le magasin, `energy` et `history` montrent un écran, `automation` exécute les automatisations. Elles sont dans [le dépôt de l'application](https://github.com/Genkano/genkano/tree/main/extensions).
 
 Une personne garde le dernier mot : un chauffage réglé à la main ou un volet rouvert n'est pas changé de nouveau.
 
@@ -59,6 +59,7 @@ La météo vient d'[Open-Meteo](https://open-meteo.com), gratuit pour un usage n
 | `mqtt` | Les sujets du courtier MQTT qu'elle peut suivre et écrire, comme `zigbee2mqtt/#`, 10 au plus |
 | `matter` | Avec `true`, elle peut parler au serveur Matter de la maison, donc à tous ses appareils |
 | `esphome` | Avec `true`, elle peut parler aux appareils ESPHome ajoutés par un administrateur |
+| `local` | Un genre d'appareils du réseau de la maison, ajoutés un par un par un administrateur : `{"service": "_googlecast._tcp", "ports": [8009]}`, 4 ports au plus. Avec `"identity": true`, l'extension leur montre toujours le même certificat |
 | `provide` | Avec `true`, elle peut apporter ses propres appareils |
 | `automation` | Avec `true`, elle exécute les automatisations, donc elle voit et commande toute la maison, serrures comprises. Une seule extension en marche à la fois |
 
@@ -122,6 +123,8 @@ Avec la permission `mqtt`, l'extension parle au courtier de la maison sans en co
 
 Avec la permission `matter`, elle parle au serveur Matter en JSON, sans en connaître l'adresse. `Event::Matter(true)` annonce qu'il est joint, ses messages arrivent dans `Event::MatterMessage`, et `matter::send` lui en envoie. Un message reçu fait 8 Mo au plus : lire celui d'une grande maison appareil par appareil, comme [`crates/matter`](https://github.com/Genkano/genkano/tree/main/crates/matter), pour tenir dans les 32 Mo.
 
+Avec la permission `local`, elle parle en TLS aux appareils que l'administrateur ajoute, sans connaître leur adresse ni la clé montrée. `Event::Peers` donne leur liste, au démarrage puis à chaque changement. `peers::open` ouvre une connexion sur un des ports de la fiche, `Event::PeerOpened` apporte le certificat de l'appareil, `Event::PeerData` ses messages, et `peers::send` lui répond. L'hôte ne vérifie pas ce certificat, que ces appareils signent eux-mêmes : c'est à l'extension de retenir celui qu'elle a reconnu, comme [`crates/android-tv`](https://github.com/Genkano/genkano/tree/main/crates/android-tv). Le plus simple est d'écrire un `Controller` ([`local.rs`](https://github.com/Genkano/genkano/blob/main/crates/link/src/local.rs)), sans réseau, et de le relier par `local::handle`.
+
 ## Exécuter les automatisations
 
 Avec la permission `automation`, une extension remplace le moteur de Genkano, une fois `automation` arrêtée. Elle reprend les mêmes automatisations, écrites dans le même écran.
@@ -141,7 +144,7 @@ Seulement pour une extension donnée hors du magasin : le magasin compile la sie
 Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
 
 ```sh
-cargo install --git https://github.com/Genkano/genkano --tag v0.2.0 genkano-extension --bin sign-extension
+cargo install --git https://github.com/Genkano/genkano --tag v0.3.0 genkano-extension --bin sign-extension
 sign-extension new-key auteur.key
 sign-extension sign auteur.key mon-extension.wasm
 ```
