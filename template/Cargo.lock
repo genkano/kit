@@ -29,7 +29,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "genkano-kit"
 version = "0.1.0"
-source = "git+https://github.com/Genkano/genkano?tag=v0.5.1#75050a43d03dab6268d95e2bdf8d155b07f7baf7"
+source = "git+https://github.com/Genkano/genkano?tag=v0.6.0#afd4bc0a2f97f4f287208c3bbf68d526a1c12e0d"
 dependencies = [
  "wit-bindgen",
 ]
