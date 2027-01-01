@@ -60,6 +60,7 @@ La météo vient d'[Open-Meteo](https://open-meteo.com), gratuit pour un usage n
 | `matter` | Avec `true`, elle peut parler au serveur Matter de la maison, donc à tous ses appareils |
 | `esphome` | Avec `true`, elle peut parler aux appareils ESPHome ajoutés par un administrateur |
 | `local` | Un genre d'appareils du réseau de la maison, ajoutés un par un par un administrateur : `{"service": "_googlecast._tcp", "ports": [8009]}`, 4 ports au plus. Avec `"identity": true`, l'extension leur montre toujours le même certificat. `"clear": [8001]` ajoute des ports sans chiffrement, `"maker": "Samsung"` ne garde que ce fabricant quand d'autres s'annoncent sous le même nom, `"wake": true` permet de réveiller un appareil, et `"consent": true` dit qu'il demande un accord sur son écran au lieu d'un code |
+| `account` | Un compte en ligne (OAuth 2.0 avec PKCE) qu'un administrateur relie : voir plus bas |
 | `provide` | Avec `true`, elle peut apporter ses propres appareils |
 | `automation` | Avec `true`, elle exécute les automatisations, donc elle voit et commande toute la maison, serrures comprises. Une seule extension en marche à la fois |
 
@@ -125,6 +126,17 @@ Avec la permission `matter`, elle parle au serveur Matter en JSON, sans en conna
 
 Avec la permission `local`, elle parle en TLS aux appareils que l'administrateur ajoute, sans connaître leur adresse ni la clé montrée. `Event::Peers` donne leur liste, au démarrage puis à chaque changement. `peers::open` ouvre une connexion sur un des ports de la fiche, `Event::PeerOpened` apporte le certificat de l'appareil, `Event::PeerData` ses messages, et `peers::send` lui répond. L'hôte ne vérifie pas ce certificat, que ces appareils signent eux-mêmes : c'est à l'extension de retenir celui qu'elle a reconnu, comme [`crates/android-tv`](https://github.com/Genkano/genkano/tree/main/crates/android-tv). Sur un port de `clear`, il n'y a ni chiffrement ni certificat : ne rien y envoyer de secret. `peers::wake` réveille un appareil par l'adresse matérielle qu'il a donnée. Le plus simple est d'écrire un `Controller` ([`local.rs`](https://github.com/Genkano/genkano/blob/main/crates/link/src/local.rs)), sans réseau, et de le relier par `local::handle`.
 
+Avec la permission `account`, elle agit avec un compte en ligne, sans jamais voir son jeton. [`manifest.json` de `hilo`](https://github.com/Genkano/genkano/tree/main/extensions/hilo/manifest.json) est un exemple :
+
+- `service` est le nom montré à la personne, `client` et `scope` viennent du service, et `authorize`, `token` et `redirect` sont des adresses complètes en `https`. L'application doit être publique, sans secret, et le service doit donner un jeton durable.
+- La personne se connecte sur `authorize`, puis colle l'adresse de la page `redirect` où elle arrive.
+- `api` liste les adresses de `network` qui reçoivent le jeton. L'hôte l'ajoute à chaque `network::fetch` et le renouvelle : ne pas écrire soi-même `Authorization`.
+- `stream`, facultatif, est un serveur avec lequel garder une connexion ouverte, sous-domaines compris. Il ne reçoit pas le jeton, et peut aussi répondre à `network::fetch`.
+
+`account::state` dit si le compte manque, s'il est relié, ou si le service n'en veut plus. L'extension redémarre quand il change. Sans compte, offrir une liste vide. Avec un compte refusé, garder la liste et annoncer les appareils absents : la place qu'ils ont sur le plan ne bouge pas.
+
+`network::connect` ouvre une WebSocket vers `stream`, 2 au plus, et rend un numéro. Ce qui en vient arrive dans `Event::Answered` sous ce numéro : le statut 101 quand elle est ouverte, 200 pour chaque message, une erreur quand elle est coupée. `network::send` y écrit, `network::close` la ferme. L'hôte ne la rouvre jamais de lui-même.
+
 ## Exécuter les automatisations
 
 Avec la permission `automation`, une extension remplace le moteur de Genkano, une fois `automation` arrêtée. Elle reprend les mêmes automatisations, écrites dans le même écran.
@@ -144,7 +156,7 @@ Seulement pour une extension donnée hors du magasin : le magasin compile la sie
 Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
 
 ```sh
-cargo install --git https://github.com/Genkano/genkano --tag v0.4.0 genkano-extension --bin sign-extension
+cargo install --git https://github.com/Genkano/genkano --tag v0.5.0 genkano-extension --bin sign-extension
 sign-extension new-key auteur.key
 sign-extension sign auteur.key mon-extension.wasm
 ```
