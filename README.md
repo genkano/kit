@@ -53,14 +53,15 @@ La météo vient d'[Open-Meteo](https://open-meteo.com), gratuit pour un usage n
 | --- | --- |
 | `read` | Les valeurs que l'extension peut lire et suivre |
 | `control` | Les réglages qu'elle peut changer |
-| `network` | Les serveurs qu'elle peut joindre, comme `https://api.example.com` |
+| `network` | Les serveurs qu'elle peut joindre, comme `https://api.example.com`. `https://*.example.com` désigne les sous-domaines, et `tls://mqtt.example.com:8883` une connexion ouverte par `sockets` |
 | `history` | Avec `true`, le passé des valeurs de `read`, sur deux ans. Seules la température, l'humidité et la consommation sont gardées |
 | `place` | L'endroit de la maison, arrondi à 0,1 degré |
 | `mqtt` | Les sujets du courtier MQTT qu'elle peut suivre et écrire, comme `zigbee2mqtt/#`, 10 au plus |
 | `matter` | Avec `true`, elle peut parler au serveur Matter de la maison, donc à tous ses appareils |
 | `esphome` | Avec `true`, elle peut parler aux appareils ESPHome ajoutés par un administrateur |
 | `local` | Un genre d'appareils du réseau de la maison, ajoutés un par un par un administrateur : `{"service": "_googlecast._tcp", "ports": [8009]}`, 4 ports au plus. Avec `"identity": true`, l'extension leur montre toujours le même certificat. `"clear": [8001]` ajoute des ports sans chiffrement, `"maker": "Samsung"` ne garde que ce fabricant quand d'autres s'annoncent sous le même nom, `"wake": true` permet de réveiller un appareil, et `"consent": true` dit qu'il demande un accord sur son écran au lieu d'un code. `"announced": true` joint le port que l'appareil annonce, qui change à chaque démarrage : `ports` peut alors être vide. `"model": "AppleTV"` ne garde que les modèles qui commencent ainsi |
-| `account` | Un compte en ligne (OAuth 2.0 avec PKCE) qu'un administrateur relie : voir plus bas |
+| `account` | Un compte en ligne (OAuth 2.0 avec PKCE, ou un formulaire) qu'un administrateur relie : voir plus bas |
+| `live` | Les serveurs où ses caméras rencontrent un navigateur, joints par `network::connect`, comme `https://camera.example.com`, sous-domaines compris, 10 au plus. Demande aussi `provide` : voir plus bas |
 | `provide` | Avec `true`, elle peut apporter ses propres appareils |
 | `automation` | Avec `true`, elle exécute les automatisations, donc elle voit et commande toute la maison, serrures comprises. Une seule extension en marche à la fois |
 
@@ -120,6 +121,29 @@ Avec la permission `provide`, une extension relie des appareils que Genkano ne c
 - `provider::tell` annonce une valeur, un geste ou la présence d'un appareil.
 - `Event::Ordered` apporte une commande. Répondre par `provider::sent` avec la valeur attendue, ou par `provider::failed`, dans les 10 secondes. Genkano attend ensuite cette valeur, et fait échouer la commande si elle n'arrive pas ou si l'extension tombe.
 
+### Décrire ses propres réglages
+
+Un appareil a souvent des réglages que Genkano ne connaît pas, comme une puissance d'aspiration ou un programme. L'extension les décrit, Genkano les montre sur la fiche de l'appareil, sans nouvelle version :
+
+```rust
+let choice = |value: &str, label: &str| Choice { value: value.into(), label: label.into() };
+let suction = Control {
+    id: "suction".into(),
+    name: "Aspiration".into(),
+    shape: Shape::Choice(vec![choice("quiet", "Douce"), choice("max", "Forte")]),
+    confirm: None,
+};
+controls::offer(&[Panel { device: "1".into(), controls: vec![suction] }])
+```
+
+- `controls::offer` vient après `provider::offer`, et remplace tous les réglages. Un appareil en a 40 au plus.
+- `Shape` vaut `Switch`, `Choice` (50 choix au plus), `Number` (des bornes, un pas, des décimales et une unité), `Button`, ou `Text` pour une information.
+- `confirm` dit ce qui va se passer. L'écrire pour tout ce qui ouvre, efface ou ne se défait pas : la personne doit alors l'accepter.
+- `controls::tell` annonce une valeur, même déjà connue.
+- `Event::Adjusted` apporte un changement. Répondre dans les 10 secondes par `controls::failed`, ou par `controls::sent` avec les valeurs qui le confirment. Elles peuvent différer de celle demandée, et l'attente peut durer 10 minutes. Sans valeur à attendre, le changement est confirmé aussitôt.
+
+Les automatisations n'utilisent pas ces réglages. L'allumage, la température ou le volume se disent donc avec `provider`. La fiche demande `"needs": "0.12"`. [`robot`](https://github.com/Genkano/genkano/tree/main/crates/extension/tests/robot) est un exemple complet.
+
 Avec la permission `mqtt`, l'extension parle au courtier de la maison sans en connaître le mot de passe. `Event::Broker(true)` annonce qu'il est joint : c'est le moment d'appeler `mqtt::subscribe`, à chaque fois. Les messages arrivent dans `Event::Message`.
 
 Avec la permission `matter`, elle parle au serveur Matter en JSON, sans en connaître l'adresse. `Event::Matter(true)` annonce qu'il est joint, ses messages arrivent dans `Event::MatterMessage`, et `matter::send` lui en envoie. Un message reçu fait 8 Mo au plus : lire celui d'une grande maison appareil par appareil, comme [`crates/matter`](https://github.com/Genkano/genkano/tree/main/crates/matter), pour tenir dans les 32 Mo.
@@ -133,9 +157,60 @@ Avec la permission `account`, elle agit avec un compte en ligne, sans jamais voi
 - `api` liste les adresses de `network` qui reçoivent le jeton. L'hôte l'ajoute à chaque `network::fetch` et le renouvelle : ne pas écrire soi-même `Authorization`.
 - `stream`, facultatif, est un serveur avec lequel garder une connexion ouverte, sous-domaines compris. Il ne reçoit pas le jeton, et peut aussi répondre à `network::fetch`.
 
+Un service sans page de connexion prend `form` à la place de `authorize`, `token`, `client`, `scope` et `redirect`, comme dans [`wyze`](https://github.com/Genkano/genkano/tree/main/extensions/wyze) :
+
+| Dans `form` | Effet |
+| --- | --- |
+| `fields` | Ce que la personne écrit, 6 champs au plus : `id`, `label`, `secret` pour le cacher, `md5` pour le résumer autant de fois avant l'envoi |
+| `help` | La page du service où trouver une clé |
+| `login`, `renew` | Les demandes `POST` en JSON qui donnent un jeton, puis le suivant : `url`, `headers`, `body`, et où lire `access` et `refresh` dans la réponse. `{{email}}` y est remplacé par le champ `email`, `{{refresh}}` par le jeton durable, `{{now}}` par l'heure en secondes |
+| `lasts_s` | La durée d'un jeton, en secondes |
+| `code_at` | Ce qui, dans la réponse, dit que le compte demande un second facteur |
+| `refused` | Pour un service qui refuse un jeton sans répondre 401 : `{"at": "/code", "values": ["2001"]}` |
+| `hmac_md5` | Un texte ajouté au jeton pour signer le corps d'une demande |
+
+Genkano fait ces demandes lui-même, et ne garde que le jeton durable. Dans ses demandes vers les adresses `api`, l'extension écrit `{{access}}` là où va le jeton, dans un en-tête ou dans le corps, et `{{signature}}` dans l'en-tête qui porte la signature.
+
+### Relier le compte soi-même
+
+Quand le service demande autre chose, l'extension mène la connexion, avec `own` et sans `api`. [`tuya`](https://github.com/Genkano/genkano/tree/main/extensions/tuya) en est l'exemple :
+
+```json
+"account": {
+  "service": "Exemple",
+  "own": {
+    "fields": [{ "id": "email", "label": "Courriel" }, { "id": "password", "label": "Mot de passe", "secret": true }],
+    "scan": "Balaie ce code avec l'application."
+  }
+}
+```
+
+| Dans `own` | Effet |
+| --- | --- |
+| `fields` | Ce que la personne écrit d'abord, 6 champs au plus. `hint`, facultatif, dit où le trouver. Sans champ, la connexion commence aussitôt |
+| `help` | Facultatif : la page du service qui aide à les remplir |
+| `scan` | Facultatif : quoi faire du code QR, si l'extension en montre un |
+
+1. `Event::Linking` apporte un numéro et les champs remplis. Répondre en moins de 30 secondes avec `account::step` : `Stage::Scan` montre un code QR, `Stage::Failed` dit pourquoi cela échoue, `Stage::Done` finit.
+2. Garder la session avec `save` avant `Stage::Done` : l'extension redémarre aussitôt avec elle.
+3. `Event::LinkingStopped` dit que la personne a renoncé.
+4. Si le service ne veut plus du compte, `account::expired` le montre à la personne.
+
+Genkano efface la mémoire de l'extension quand la personne oublie le compte. Un mot de passe ne se garde pas, et rien de tout cela ne va dans le journal.
+
+Les appels passent par `network::fetch`, signés par l'extension. Pour un service qui parle autre chose que HTTP, `sockets::open` ouvre une connexion chiffrée, 2 au plus, vers une adresse `tls://nom:port` de `network`. Elle accepte un certificat à montrer et des autorités à ajouter, en DER. `genkano_link::mqtt` y parle MQTT.
+
+### Suivre le compte
+
 `account::state` dit si le compte manque, s'il est relié, ou si le service n'en veut plus. L'extension redémarre quand il change. Sans compte, offrir une liste vide. Avec un compte refusé, garder la liste et annoncer les appareils absents : la place qu'ils ont sur le plan ne bouge pas.
 
-`network::connect` ouvre une WebSocket vers `stream`, 2 au plus, et rend un numéro. Ce qui en vient arrive dans `Event::Answered` sous ce numéro : le statut 101 quand elle est ouverte, 200 pour chaque message, une erreur quand elle est coupée. `network::send` y écrit, `network::close` la ferme. L'hôte ne la rouvre jamais de lui-même.
+`network::connect` ouvre une WebSocket vers `stream` ou une adresse de `live`, 8 au plus, et rend un numéro. Ce qui en vient arrive dans `Event::Answered` sous ce numéro : le statut 101 quand elle est ouverte, 200 pour chaque message, une erreur quand elle est coupée. `network::send` y écrit, `network::close` la ferme. L'hôte ne la rouvre jamais de lui-même.
+
+## Montrer une caméra en direct
+
+Avec les permissions `live` et `provide`, `live::offer` dit, après `provider::offer`, lesquels de ses appareils sont des caméras. Quand une personne en regarde une, `Event::Watched` donne un numéro et l'appareil. L'extension répond en moins de 25 secondes par `live::ready`, avec les serveurs STUN et TURN à essayer, ou par `live::failed`, avec une raison à montrer. `Event::Signaled` apporte ensuite l'offre du navigateur et ses chemins, et `live::tell` lui donne ceux de la caméra. `Event::Unwatched` dit que la personne est partie.
+
+L'extension traduit ces messages pour son service, par exemple sur une connexion de `network::connect`, permise vers les adresses de `live`. L'image va ensuite de la caméra au navigateur par WebRTC : ni l'extension ni Genkano ne la voient. [`wyze`](https://github.com/Genkano/genkano/tree/main/extensions/wyze) est un exemple.
 
 ## Exécuter les automatisations
 
@@ -156,7 +231,7 @@ Seulement pour une extension donnée hors du magasin : le magasin compile la sie
 Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
 
 ```sh
-cargo install --git https://github.com/Genkano/genkano --tag v0.6.0 genkano-extension --bin sign-extension
+cargo install --git https://github.com/Genkano/genkano --tag v0.7.0 genkano-extension --bin sign-extension
 sign-extension new-key auteur.key
 sign-extension sign auteur.key mon-extension.wasm
 ```
@@ -173,5 +248,7 @@ Le magasin compile lui-même chaque extension depuis son code public. Ses règle
 - Une extension qui plante est relancée, et repart de `start`. `save` garde jusqu'à 64 Ko d'un démarrage à l'autre, `saved` les rend.
 - Elle a 32 Mo de mémoire, 60 commandes et 60 demandes réseau par minute. Elle n'a ni fichiers ni accès direct au réseau.
 - `network::fetch` rend un numéro, et la réponse arrive plus tard dans `Event::Answered`.
+- `save` écrit aussitôt sur le disque dix fois de suite, puis une fois toutes les 10 secondes : ne garder que ce qui doit survivre à un redémarrage.
 - Après un redémarrage, un appareil peut mettre un moment à annoncer ses valeurs : ne rien décider sans les connaître.
-- L'interface est encore expérimentale. Une extension compilée pour une autre version est refusée et doit être compilée de nouveau.
+- L'interface ne fait que grandir. Une extension compilée depuis la 0.11 marche dans les versions suivantes de Genkano sans être compilée de nouveau : ce qu'elle ne connaît pas ne lui est pas envoyé.
+- Une extension plus récente que la maison marche aussi si elle n'utilise rien de nouveau. Si elle utilise un cas ou une fonction ajoutés depuis, sa fiche le dit avec `"needs": "0.12"` : le magasin ne la propose alors qu'aux maisons qui les ont. Sans cela, Genkano la refuse à l'installation, ou l'arrête quand elle s'en sert.
