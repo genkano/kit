@@ -60,6 +60,7 @@ La météo vient d'[Open-Meteo](https://open-meteo.com), gratuit pour un usage n
 | `matter` | Avec `true`, elle peut parler au serveur Matter de la maison, donc à tous ses appareils |
 | `esphome` | Avec `true`, elle peut parler aux appareils ESPHome ajoutés par un administrateur |
 | `local` | Un genre d'appareils du réseau de la maison, ajoutés un par un par un administrateur : `{"service": "_googlecast._tcp", "ports": [8009]}`, 4 ports au plus. Avec `"identity": true`, l'extension leur montre toujours le même certificat. `"clear": [8001]` ajoute des ports sans chiffrement, `"maker": "Samsung"` ne garde que ce fabricant quand d'autres s'annoncent sous le même nom, `"wake": true` permet de réveiller un appareil, et `"consent": true` dit qu'il demande un accord sur son écran au lieu d'un code. `"announced": true` joint le port que l'appareil annonce, qui change à chaque démarrage : `ports` peut alors être vide. `"model": "AppleTV"` ne garde que les modèles qui commencent ainsi |
+| `bluetooth` | Les appareils Bluetooth de ces fabricants, 8 au plus, ajoutés un par un par un administrateur et joints par un relais ESPHome : `{"makers": [171]}`, avec les numéros attribués par le Bluetooth SIG. Ne va pas avec `local`, et demande `"needs": "0.13"` |
 | `account` | Un compte en ligne (OAuth 2.0 avec PKCE, ou un formulaire) qu'un administrateur relie : voir plus bas |
 | `live` | Les serveurs où ses caméras rencontrent un navigateur, joints par `network::connect`, comme `https://camera.example.com`, sous-domaines compris, 10 au plus. Demande aussi `provide` : voir plus bas |
 | `provide` | Avec `true`, elle peut apporter ses propres appareils |
@@ -78,6 +79,24 @@ if let Err(refusal) = cards::show(&[card]) {
 ```
 
 Un appui arrive dans `Event::Tapped`, avec l'identifiant de la carte et celui du bouton. `show` remplace toutes les cartes : 6 au plus, avec 8 lignes et 3 boutons chacune. Une ligne `important` est mise en couleur. Tous les membres de la maison voient les cartes et peuvent appuyer : ne pas y écrire un secret.
+
+## Parler plusieurs langues
+
+Une extension écrit ses textes dans une langue, et leur traduction dans sa fiche. Genkano n'a pas à les connaître :
+
+```json
+"translations": {
+  "en": {
+    "Suit et commande un robot.": "Follows and controls a robot.",
+    "le robot a refusé la commande ({code})": "the robot refused the command ({code})"
+  }
+}
+```
+
+- Tout ce que l'extension fait afficher peut s'y trouver : sa description, ses réglages, les champs de son compte, et les raisons données à `failed`.
+- Une partie qui change est un trou, trois au plus, comme `{code}`. Le reste doit être exactement ce que l'extension envoie.
+- Ce que Genkano traduit déjà garde sa traduction. Une phrase que deux extensions traduisent autrement reste dans sa langue d'origine.
+- Une maison en 0.7.0 laisse ces traductions de côté et montre le texte d'origine. Une maison plus ancienne refuse la fiche. Pour un écran entier, `Language::say` reste plus simple.
 
 ## Montrer un écran
 
@@ -126,18 +145,20 @@ Avec la permission `provide`, une extension relie des appareils que Genkano ne c
 Un appareil a souvent des réglages que Genkano ne connaît pas, comme une puissance d'aspiration ou un programme. L'extension les décrit, Genkano les montre sur la fiche de l'appareil, sans nouvelle version :
 
 ```rust
-let choice = |value: &str, label: &str| Choice { value: value.into(), label: label.into() };
+let choice = |value: &str, label: &str| Choice { value: value.into(), label: label.into(), confirm: None };
 let suction = Control {
     id: "suction".into(),
     name: "Aspiration".into(),
     shape: Shape::Choice(vec![choice("quiet", "Douce"), choice("max", "Forte")]),
     confirm: None,
+    group: None,
 };
 controls::offer(&[Panel { device: "1".into(), controls: vec![suction] }])
 ```
 
-- `controls::offer` vient après `provider::offer`, et remplace tous les réglages. Un appareil en a 40 au plus.
-- `Shape` vaut `Switch`, `Choice` (50 choix au plus), `Number` (des bornes, un pas, des décimales et une unité), `Button`, ou `Text` pour une information.
+- `controls::offer` vient après `provider::offer`, et remplace tous les réglages. Un appareil en a 120 au plus.
+- `Shape` vaut `Switch`, `Choice` (50 choix au plus), `Number` (des bornes, un pas, des décimales et une unité), `Button`, ou `Text` pour une information. Depuis l'interface 0.13, aussi `Entry`, un texte à écrire, et `Actions`, un élément d'une liste avec 4 gestes au plus.
+- `group` range un réglage dans un onglet (0.13). Dès qu'il y en a un, la fiche de l'appareil garde les réglages sans onglet, et « Tous les réglages » ouvre les autres dans une fenêtre.
 - `confirm` dit ce qui va se passer. L'écrire pour tout ce qui ouvre, efface ou ne se défait pas : la personne doit alors l'accepter.
 - `controls::tell` annonce une valeur, même déjà connue.
 - `Event::Adjusted` apporte un changement. Répondre dans les 10 secondes par `controls::failed`, ou par `controls::sent` avec les valeurs qui le confirment. Elles peuvent différer de celle demandée, et l'attente peut durer 10 minutes. Sans valeur à attendre, le changement est confirmé aussitôt.
@@ -148,16 +169,18 @@ Avec la permission `mqtt`, l'extension parle au courtier de la maison sans en co
 
 Avec la permission `matter`, elle parle au serveur Matter en JSON, sans en connaître l'adresse. `Event::Matter(true)` annonce qu'il est joint, ses messages arrivent dans `Event::MatterMessage`, et `matter::send` lui en envoie. Un message reçu fait 8 Mo au plus : lire celui d'une grande maison appareil par appareil, comme [`crates/matter`](https://github.com/Genkano/genkano/tree/main/crates/matter), pour tenir dans les 32 Mo.
 
-Avec la permission `local`, elle parle en TLS aux appareils que l'administrateur ajoute, sans connaître leur adresse ni la clé montrée. `Event::Peers` donne leur liste, au démarrage puis à chaque changement. `peers::open` ouvre une connexion sur un des ports de la fiche, `Event::PeerOpened` apporte le certificat de l'appareil, `Event::PeerData` ses messages, et `peers::send` lui répond. L'hôte ne vérifie pas ce certificat, que ces appareils signent eux-mêmes : c'est à l'extension de retenir celui qu'elle a reconnu, comme [`crates/android-tv`](https://github.com/Genkano/genkano/tree/main/crates/android-tv). Sur un port de `clear`, il n'y a ni chiffrement ni certificat : ne rien y envoyer de secret. Avec `announced`, le port 0 (`local::ANNOUNCED`) désigne celui que l'appareil annonce. L'hôte ne le chiffre pas : c'est à l'extension de le faire, et de vérifier qui répond, comme [`crates/apple-tv`](https://github.com/Genkano/genkano/tree/main/crates/apple-tv). `peers::wake` réveille un appareil par l'adresse matérielle qu'il a donnée. Le plus simple est d'écrire un `Controller` ([`local.rs`](https://github.com/Genkano/genkano/blob/main/crates/link/src/local.rs)), sans réseau, et de le relier par `local::handle`.
+Avec la permission `local`, elle parle en TLS aux appareils que l'administrateur ajoute, sans connaître leur adresse ni la clé montrée. `Event::Peers` donne leur liste, au démarrage puis à chaque changement. `peers::open` ouvre une connexion sur un des ports de la fiche, `Event::PeerOpened` apporte le certificat de l'appareil, `Event::PeerData` ses messages, et `peers::send` lui répond. L'hôte ne vérifie pas ce certificat, que ces appareils signent eux-mêmes : c'est à l'extension de retenir celui qu'elle a reconnu, comme [`crates/android-tv`](https://github.com/Genkano/extensions/tree/main/crates/android-tv). Sur un port de `clear`, il n'y a ni chiffrement ni certificat : ne rien y envoyer de secret. Avec `announced`, le port 0 (`local::ANNOUNCED`) désigne celui que l'appareil annonce. L'hôte ne le chiffre pas : c'est à l'extension de le faire, et de vérifier qui répond, comme [`crates/apple-tv`](https://github.com/Genkano/extensions/tree/main/crates/apple-tv). `peers::wake` réveille un appareil par l'adresse matérielle qu'il a donnée. Le plus simple est d'écrire un `Controller` ([`local.rs`](https://github.com/Genkano/genkano/blob/main/crates/link/src/local.rs)), sans réseau, et de le relier par `local::handle`.
 
-Avec la permission `account`, elle agit avec un compte en ligne, sans jamais voir son jeton. [`manifest.json` de `hilo`](https://github.com/Genkano/genkano/tree/main/extensions/hilo/manifest.json) est un exemple :
+Avec la permission `bluetooth`, elle lit et écrit les valeurs des appareils Bluetooth que l'administrateur ajoute. `Event::Peers` donne leur liste. `bluetooth::open` en joint un, et `Event::BluetoothOpened` apporte ce qu'il annonçait, ou `Event::BluetoothClosed` dit qu'il n'est pas joignable. `bluetooth::read` et `bluetooth::write` désignent une valeur par son identifiant complet, une demande à la fois par appareil : la réponse vient dans `Event::BluetoothAnswered`. Rouvrir après une coupure, en attendant un peu plus à chaque échec.
+
+Avec la permission `account`, elle agit avec un compte en ligne, sans jamais voir son jeton. [`manifest.json` de `hilo`](https://github.com/Genkano/extensions/tree/main/extensions/hilo/manifest.json) est un exemple :
 
 - `service` est le nom montré à la personne, `client` et `scope` viennent du service, et `authorize`, `token` et `redirect` sont des adresses complètes en `https`. L'application doit être publique, sans secret, et le service doit donner un jeton durable.
 - La personne se connecte sur `authorize`, puis colle l'adresse de la page `redirect` où elle arrive.
 - `api` liste les adresses de `network` qui reçoivent le jeton. L'hôte l'ajoute à chaque `network::fetch` et le renouvelle : ne pas écrire soi-même `Authorization`.
 - `stream`, facultatif, est un serveur avec lequel garder une connexion ouverte, sous-domaines compris. Il ne reçoit pas le jeton, et peut aussi répondre à `network::fetch`.
 
-Un service sans page de connexion prend `form` à la place de `authorize`, `token`, `client`, `scope` et `redirect`, comme dans [`wyze`](https://github.com/Genkano/genkano/tree/main/extensions/wyze) :
+Un service sans page de connexion prend `form` à la place de `authorize`, `token`, `client`, `scope` et `redirect`, comme dans [`wyze`](https://github.com/Genkano/extensions/tree/main/extensions/wyze) :
 
 | Dans `form` | Effet |
 | --- | --- |
@@ -173,7 +196,7 @@ Genkano fait ces demandes lui-même, et ne garde que le jeton durable. Dans ses 
 
 ### Relier le compte soi-même
 
-Quand le service demande autre chose, l'extension mène la connexion, avec `own` et sans `api`. [`tuya`](https://github.com/Genkano/genkano/tree/main/extensions/tuya) en est l'exemple :
+Quand le service demande autre chose, l'extension mène la connexion, avec `own` et sans `api`. [`tuya`](https://github.com/Genkano/extensions/tree/main/extensions/tuya) en est l'exemple :
 
 ```json
 "account": {
@@ -210,7 +233,7 @@ Les appels passent par `network::fetch`, signés par l'extension. Pour un servic
 
 Avec les permissions `live` et `provide`, `live::offer` dit, après `provider::offer`, lesquels de ses appareils sont des caméras. Quand une personne en regarde une, `Event::Watched` donne un numéro et l'appareil. L'extension répond en moins de 25 secondes par `live::ready`, avec les serveurs STUN et TURN à essayer, ou par `live::failed`, avec une raison à montrer. `Event::Signaled` apporte ensuite l'offre du navigateur et ses chemins, et `live::tell` lui donne ceux de la caméra. `Event::Unwatched` dit que la personne est partie.
 
-L'extension traduit ces messages pour son service, par exemple sur une connexion de `network::connect`, permise vers les adresses de `live`. L'image va ensuite de la caméra au navigateur par WebRTC : ni l'extension ni Genkano ne la voient. [`wyze`](https://github.com/Genkano/genkano/tree/main/extensions/wyze) est un exemple.
+L'extension traduit ces messages pour son service, par exemple sur une connexion de `network::connect`, permise vers les adresses de `live`. L'image va ensuite de la caméra au navigateur par WebRTC : ni l'extension ni Genkano ne la voient. [`wyze`](https://github.com/Genkano/extensions/tree/main/extensions/wyze) est un exemple.
 
 ## Exécuter les automatisations
 
@@ -231,7 +254,7 @@ Seulement pour une extension donnée hors du magasin : le magasin compile la sie
 Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
 
 ```sh
-cargo install --git https://github.com/Genkano/genkano --tag v0.7.0 genkano-extension --bin sign-extension
+cargo install --git https://github.com/Genkano/genkano --tag v0.8.0 genkano-extension --bin sign-extension
 sign-extension new-key auteur.key
 sign-extension sign auteur.key mon-extension.wasm
 ```
