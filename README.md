@@ -156,7 +156,7 @@ Seulement pour une extension donnée hors du magasin : le magasin compile la sie
 Une signature prouve que deux versions viennent du même auteur. Une fois une extension signée installée, Genkano refuse une mise à jour sans signature ou signée par une autre clé.
 
 ```sh
-cargo install --git https://github.com/Genkano/genkano --tag v0.5.0 genkano-extension --bin sign-extension
+cargo install --git https://github.com/Genkano/genkano --tag v0.5.1 genkano-extension --bin sign-extension
 sign-extension new-key auteur.key
 sign-extension sign auteur.key mon-extension.wasm
 ```
